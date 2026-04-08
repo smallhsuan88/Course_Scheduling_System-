@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>行政日曆課表排程系統 - 專業自動排班版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700&display=swap');
+        
+        body { font-family: 'Noto Sans TC', sans-serif; background-color: #f1f5f9; }
+
+        .calendar-month-container {
+            background-color: white;
+            border-radius: 1rem;
+            margin-bottom: 2.5rem;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+            border: 1px solid #e2e8f0;
+            overflow: hidden;
+        }
+
+        /* 8 欄位佈局：1欄時間軸 + 7欄日期 */
+        .calendar-grid-header {
+            display: grid;
+            grid-template-columns: 80px repeat(7, 1fr);
+            background-color: #f8fafc;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        .calendar-grid-body {
+            display: grid;
+            grid-template-columns: 80px repeat(7, 1fr);
+            gap: 1px;
+            background-color: #e2e8f0;
+        }
+
+        .time-label-column {
+            background-color: #f8fafc;
+            display: flex;
+            flex-direction: column;
+            font-size: 10px;
+            color: #64748b;
+            border-right: 1px solid #e2e8f0;
+        }
+
+        .time-slot-label {
+            height: 25px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-bottom: 1px solid #f1f5f9;
+        }
+
+        .calendar-day {
+            min-height: 200px;
+            background-color: white;
+            position: relative;
+        }
+
+        .calendar-day.unavailable { background-color: #f8fafc; color: #cbd5e1; }
+        .calendar-day.holiday { background-color: #fff1f2; }
+
+        .slot-container {
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+        }
+
+        .mini-slot {
+            height: 25px; /* 每小時/節課的高度 */
+            border-bottom: 1px dashed #f1f5f9;
+            width: 100%;
+        }
+
+        .course-card { cursor: grab; transition: all 0.2s; }
+        .course-card:active { cursor: grabbing; scale: 0.98; }
+        .course-card.deductible { background-color: #fef9c3 !important; border-color: #facc15 !important; }
+
+        .scheduled-item {
+            position: absolute;
+            left: 2px;
+            right: 2px;
+            z-index: 10;
+            border-radius: 4px;
+            font-size: 10px;
+            padding: 2px 4px;
+            border-left-width: 4px;
+            overflow: hidden;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.1);
+        }
+
+        .drop-zone-active { background-color: #f0f9ff !important; box-shadow: inset 0 0 0 2px #0ea5e9; }
+        
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+    </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden text-slate-800">
+
+    <header class="bg-indigo-900 text-white p-4 shadow-xl flex justify-between items-center no-print z-20">
+        <div class="flex items-center gap-4">
+            <div class="p-2 bg-indigo-500 rounded-xl shadow-inner">
+                <i data-lucide="layout-dashboard" class="w-6 h-6"></i>
+            </div>
+            <div>
+                <h1 class="text-xl font-black tracking-tight">行政日曆課表排程系統</h1>
+                <p class="text-[10px] text-indigo-300 font-bold uppercase tracking-widest">Auto-Scheduler Intelligence</p>
+            </div>
+        </div>
+        <div class="flex gap-2">
+            <button onclick="autoSchedule()" class="flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-bold text-sm shadow-lg transition-all animate-pulse hover:animate-none">
+                <i data-lucide="zap" class="w-4 h-4"></i>
+                智能自動排班
+            </button>
+        </div>
+    </header>
+
+    <main class="flex-1 flex overflow-hidden">
+        <!-- Sidebar -->
+        <aside class="w-72 bg-white border-r border-slate-200 p-5 flex flex-col gap-6 overflow-y-auto no-print">
+            <section class="space-y-3">
+                <label class="text-xs font-black text-slate-400 uppercase tracking-widest">系統操作</label>
+                <div class="grid grid-cols-1 gap-2">
+                    <button onclick="downloadTemplate()" class="flex items-center justify-center gap-2 px-4 py-2 bg-white hover:bg-slate-50 text-indigo-600 rounded-lg border border-indigo-100 text-xs font-bold transition-all shadow-sm">
+                        <i data-lucide="download-cloud" class="w-4 h-4"></i> 下載匯入範本
+                    </button>
+                    <input type="file" id="excelInput" accept=".xlsx, .xls" class="hidden" />
+                    <button onclick="document.getElementById('excelInput').click()" class="flex items-center justify-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-bold shadow-md transition-all">
+                        <i data-lucide="file-up" class="w-4 h-4"></i> 匯入課程資料
+                    </button>
+                </div>
+            </section>
+
+            <section class="space-y-3">
+                <label class="text-xs font-black text-slate-400 uppercase tracking-widest">參數設定</label>
+                <div class="space-y-4">
+                    <div>
+                        <span class="text-[11px] font-bold text-slate-500 mb-1 block">當前證照</span>
+                        <select id="licenseSelect" class="w-full p-2.5 border border-slate-200 rounded-xl text-sm font-medium bg-slate-50 focus:ring-2 focus:ring-indigo-500" disabled>
+                            <option>請先匯入...</option>
+                        </select>
+                    </div>
+                    <div>
+                        <span class="text-[11px] font-bold text-slate-500 mb-1 block">排課起點</span>
+                        <input type="date" id="startDateInput" class="w-full p-2.5 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-indigo-500" />
+                    </div>
+                </div>
+            </section>
+
+            <div class="mt-auto pt-6 space-y-2 border-t border-slate-100">
+                <button onclick="exportToExcel()" class="w-full flex items-center justify-center gap-2 px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-lg transition-all">
+                    <i data-lucide="share" class="w-4 h-4"></i> 匯出報表
+                </button>
+                <button onclick="resetSchedule()" class="w-full text-rose-400 hover:text-rose-600 text-[11px] font-bold transition-all flex items-center justify-center gap-1">
+                    <i data-lucide="trash-2" class="w-3 h-3"></i> 重置所有排程
+                </button>
+            </div>
+        </aside>
+
+        <!-- Calendar Container -->
+        <section class="flex-1 overflow-y-auto p-6 bg-slate-100" id="calendarScrollContainer">
+            <div id="multiMonthContainer"></div>
+        </section>
+
+        <!-- Right Side: Stats & Units -->
+        <aside class="w-80 bg-white border-l border-slate-200 p-5 flex flex-col no-print">
+            <div class="mb-6">
+                <h2 class="text-xs font-black text-slate-400 uppercase tracking-widest mb-4">待排單元庫</h2>
+                <div id="unitList" class="space-y-2 max-h-[45vh] overflow-y-auto pr-2">
+                    <p class="text-xs text-slate-400 italic bg-slate-50 p-4 rounded-xl border border-dashed border-slate-200">等待資料中...</p>
+                </div>
+            </div>
+
+            <div class="mt-auto border-t border-slate-100 pt-6">
+                <h2 class="text-xs font-black text-slate-400 uppercase tracking-widest mb-4">時數進度分析</h2>
+                <div class="rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+                    <table class="w-full text-[11px] text-left">
+                        <thead class="bg-slate-50 text-slate-400 border-b border-slate-100">
+                            <tr>
+                                <th class="p-3">類型</th>
+                                <th class="p-3 text-center">總計</th>
+                                <th class="p-3 text-center">剩餘</th>
+                            </tr>
+                        </thead>
+                        <tbody id="statsBody" class="divide-y divide-slate-50"></tbody>
+                    </table>
+                </div>
+            </div>
+        </aside>
+    </main>
+
+    <div id="customAlert" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 hidden">
+        <div class="bg-white rounded-2xl p-6 max-w-sm w-full mx-4 shadow-2xl scale-95 transition-all">
+            <h3 class="text-lg font-bold text-slate-800 mb-2 flex items-center gap-2" id="alertTitle">提示</h3>
+            <p class="text-slate-600 mb-6 text-sm" id="alertMsg"></p>
+            <button onclick="closeAlert()" class="w-full py-3 bg-indigo-600 text-white rounded-xl font-bold">確認</button>
+        </div>
+    </div>
+
+    <script>
+        const SLOTS = [
+            "08:40-09:30", "09:40-10:30", "10:40-11:30", "11:40-12:30",
+            "13:40-14:30", "14:40-15:30", "15:40-16:30", "16:30-17:30"
+        ];
+
+        const CONFIG = { MAX_DAILY_HOURS: 8, SLOT_HEIGHT: 25 };
+        const ADMIN_CALENDAR = [
+            { date: "2026-04-04", available: false, label: "清明節" },
+            { date: "2026-04-05", available: false, label: "清明節" },
+            { date: "2026-05-01", available: false, label: "勞動節" }
+        ];
+
+        let state = {
+            startDate: new Date(2026, 3, 1),
+            courses: [],
+            licenses: [],
+            selectedLicense: "",
+            schedule: [],
+            draggedUnit: null
+        };
+
+        window.onload = () => {
+            lucide.createIcons();
+            document.getElementById('startDateInput').value = state.startDate.toISOString().split('T')[0];
+            document.getElementById('startDateInput').addEventListener('change', e => {
+                state.startDate = new Date(e.target.value);
+                renderCalendar();
+            });
+            document.getElementById('excelInput').addEventListener('change', handleExcelImport);
+            document.getElementById('licenseSelect').addEventListener('change', e => {
+                state.selectedLicense = e.target.value;
+                renderAll();
+            });
+            renderAll();
+        };
+
+        function renderAll() {
+            renderUnitList();
+            renderCalendar();
+            renderStats();
+            lucide.createIcons();
+        }
+
+        function createMonthElement(date) {
+            const year = date.getFullYear();
+            const month = date.getMonth();
+            const wrapper = document.createElement('div');
+            wrapper.className = 'calendar-month-container';
+
+            const header = document.createElement('div');
+            header.className = 'p-5 bg-white border-b border-slate-100 flex justify-between items-center';
+            header.innerHTML = `<h2 class="text-xl font-black text-slate-800">${year} 年 ${month + 1} 月</h2>`;
+            wrapper.appendChild(header);
+
+            const gridHeader = document.createElement('div');
+            gridHeader.className = 'calendar-grid-header';
+            gridHeader.innerHTML = `<div class="p-2 border-r border-slate-200"></div>` + 
+                ['週日', '週一', '週二', '週三', '週四', '週五', '週六'].map((d, i) => 
+                `<div class="p-3 text-[11px] font-black text-slate-400 text-center uppercase tracking-tighter ${i===0?'text-rose-400':''}">${d}</div>`).join('');
+            wrapper.appendChild(gridHeader);
+
+            const gridBody = document.createElement('div');
+            gridBody.className = 'calendar-grid-body';
+
+            const firstDay = new Date(year, month, 1);
+            const lastDay = new Date(year, month + 1, 0);
+
+            // 每週一行，每行包含時間軸
+            let currentDayCount = 1;
+            const totalDaysInMonth = lastDay.getDate();
+            const startPadding = firstDay.getDay();
+
+            // 渲染行
+            for (let row = 0; row < 6; row++) {
+                if (currentDayCount > totalDaysInMonth && row > 0) break;
+
+                // 時間軸
+                const timeCol = document.createElement('div');
+                timeCol.className = 'time-label-column py-1';
+                SLOTS.forEach(s => {
+                    const slotDiv = document.createElement('div');
+                    slotDiv.className = 'time-slot-label';
+                    slotDiv.innerText = s.split('-')[0];
+                    timeCol.appendChild(slotDiv);
+                });
+                gridBody.appendChild(timeCol);
+
+                // 7 天
+                for (let col = 0; col < 7; col++) {
+                    const dayIdx = row * 7 + col;
+                    if (dayIdx < startPadding || currentDayCount > totalDaysInMonth) {
+                        const empty = document.createElement('div');
+                        empty.className = 'calendar-day unavailable border-b border-r border-slate-100 opacity-40';
+                        gridBody.appendChild(empty);
+                    } else {
+                        const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(currentDayCount).padStart(2, '0')}`;
+                        gridBody.appendChild(createDayElement(dateStr, currentDayCount));
+                        currentDayCount++;
+                    }
+                }
+            }
+            wrapper.appendChild(gridBody);
+            return wrapper;
+        }
+
+        function createDayElement(dateStr, dayNum) {
+            const adminDay = ADMIN_CALENDAR.find(a => a.date === dateStr);
+            const isWeekend = new Date(dateStr).getDay() === 0 || new Date(dateStr).getDay() === 6;
+            const isAvailable = adminDay ? adminDay.available : !isWeekend;
+            const label = adminDay?.label || (isWeekend ? "例假日" : "");
+
+            const dayEl = document.createElement('div');
+            dayEl.className = `calendar-day border-b border-r border-slate-100 flex flex-col ${!isAvailable ? 'unavailable holiday' : ''}`;
+            dayEl.dataset.date = dateStr;
+
+            const dayHeader = document.createElement('div');
+            dayHeader.className = 'p-2 flex justify-between items-start';
+            dayHeader.innerHTML = `<span class="text-sm font-black ${!isAvailable?'text-rose-400':'text-slate-800'}">${dayNum}</span><span class="text-[9px] font-bold text-slate-400">${label}</span>`;
+            dayEl.appendChild(dayHeader);
+
+            const slotContainer = document.createElement('div');
+            slotContainer.className = 'slot-container flex-1 relative';
+            for(let i=0; i<8; i++) {
+                const ms = document.createElement('div');
+                ms.className = 'mini-slot';
+                slotContainer.appendChild(ms);
+            }
+
+            // 渲染已排課程
+            const daySchedule = state.schedule.filter(s => s.date === dateStr);
+            let currentSlotPointer = 0;
+            daySchedule.forEach(item => {
+                const card = document.createElement('div');
+                const colors = { '學科': 'bg-blue-500', '術科': 'bg-amber-500', '實作': 'bg-purple-500' };
+                const bgColor = colors[item.unitType] || 'bg-slate-500';
+                
+                card.className = `scheduled-item ${item.deductible ? 'deductible' : 'bg-white'} border-slate-200`;
+                card.style.top = `${currentSlotPointer * CONFIG.SLOT_HEIGHT}px`;
+                card.style.height = `${item.unitHours * CONFIG.SLOT_HEIGHT - 2}px`;
+                card.style.borderLeftColor = item.deductible ? '#eab308' : bgColor.replace('bg-', '#').replace('500', '400');
+                
+                card.innerHTML = `
+                    <div class="flex justify-between items-start">
+                        <span class="font-black truncate w-full">${item.unitName}</span>
+                        <button onclick="removeScheduledItem('${item.id}')" class="text-rose-400 hover:text-rose-600 no-print"><i data-lucide="x" class="w-3 h-3"></i></button>
+                    </div>
+                    <div class="text-[8px] opacity-70">${item.unitHours} hr</div>
+                `;
+                slotContainer.appendChild(card);
+                currentSlotPointer += item.unitHours;
+            });
+
+            dayEl.appendChild(slotContainer);
+
+            if (isAvailable) {
+                dayEl.ondragover = e => { e.preventDefault(); dayEl.classList.add('drop-zone-active'); };
+                dayEl.ondragleave = () => dayEl.classList.remove('drop-zone-active');
+                dayEl.ondrop = e => { e.preventDefault(); dayEl.classList.remove('drop-zone-active'); handleDrop(dateStr); };
+            }
+
+            return dayEl;
+        }
+
+        function renderCalendar() {
+            const container = document.getElementById('multiMonthContainer');
+            container.innerHTML = '';
+            const sy = state.startDate.getFullYear();
+            const sm = state.startDate.getMonth();
+            for (let i = 0; i < 3; i++) {
+                container.appendChild(createMonthElement(new Date(sy, sm + i, 1)));
+            }
+            lucide.createIcons();
+        }
+
+        function renderUnitList() {
+            const container = document.getElementById('unitList');
+            container.innerHTML = '';
+            if (!state.selectedLicense) return;
+
+            // 只顯示尚未排完的單元 (邏輯：從總庫存中扣除已排時數)
+            const filtered = state.courses.filter(c => c.licenseName === state.selectedLicense);
+            
+            // 計算每個單元的已排時數
+            filtered.forEach(unit => {
+                const scheduledCount = state.schedule.filter(s => s.unitName === unit.unitName && s.licenseName === state.selectedLicense).length;
+                if (scheduledCount >= 1) return; // 初版：一筆代表一個，排了就不顯示
+
+                const div = document.createElement('div');
+                div.draggable = true;
+                div.className = `course-card p-4 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md bg-white relative overflow-hidden ${unit.deductible ? 'deductible' : ''}`;
+                
+                const typeColors = {'學科': 'bg-blue-500', '術科': 'bg-amber-500', '實作': 'bg-purple-500'};
+                const barColor = typeColors[unit.unitType] || 'bg-slate-400';
+
+                div.innerHTML = `
+                    <div class="absolute left-0 top-0 bottom-0 w-1.5 ${unit.deductible ? 'bg-amber-400' : barColor}"></div>
+                    <div class="flex justify-between items-start mb-1">
+                        <span class="text-[10px] font-black text-slate-400 uppercase tracking-tighter">${unit.unitType} ${unit.deductible ? '(可折抵)' : ''}</span>
+                        <span class="text-xs font-black text-indigo-600">${unit.unitHours}h</span>
+                    </div>
+                    <h3 class="text-sm font-bold text-slate-800 leading-tight">${unit.unitName}</h3>
+                `;
+                div.ondragstart = () => { state.draggedUnit = { ...unit }; };
+                container.appendChild(div);
+            });
+            lucide.createIcons();
+        }
+
+        function renderStats() {
+            const body = document.getElementById('statsBody');
+            body.innerHTML = '';
+            if (!state.selectedLicense) return;
+            const filtered = state.courses.filter(c => c.licenseName === state.selectedLicense);
+            const types = [...new Set(filtered.map(u => u.unitType))];
+            types.forEach(type => {
+                const total = filtered.filter(u => u.unitType === type).reduce((s, u) => s + u.unitHours, 0);
+                const scheduled = state.schedule.filter(s => s.unitType === type && s.licenseName === state.selectedLicense).reduce((s, u) => s + u.unitHours, 0);
+                const remain = total - scheduled;
+                const row = document.createElement('tr');
+                row.innerHTML = `<td class="p-3 font-bold text-slate-700">${type}</td><td class="p-3 text-center text-slate-400">${total}</td><td class="p-3 text-center font-black ${remain<0?'text-rose-500':(remain===0?'text-emerald-500':'text-indigo-600')}">${remain}</td>`;
+                body.appendChild(row);
+            });
+        }
+
+        // 自動排班邏輯
+        function autoSchedule() {
+            if (!state.selectedLicense) { showAlert("提示", "請先選擇證照。"); return; }
+            
+            // 1. 取得尚未排程的單元
+            const availableUnits = state.courses.filter(c => 
+                c.licenseName === state.selectedLicense && 
+                !state.schedule.some(s => s.unitName === c.unitName && s.licenseName === state.selectedLicense)
+            );
+
+            if (availableUnits.length === 0) { showAlert("提示", "所有課程已排定。"); return; }
+
+            let currentDate = new Date(state.startDate);
+            let unitsToPlace = [...availableUnits];
+
+            // 尋找可用的日期並填入
+            while (unitsToPlace.length > 0) {
+                const dateStr = currentDate.toISOString().split('T')[0];
+                const adminDay = ADMIN_CALENDAR.find(a => a.date === dateStr);
+                const isWeekend = currentDate.getDay() === 0 || currentDate.getDay() === 6;
+                const isAvailable = adminDay ? adminDay.available : !isWeekend;
+
+                if (isAvailable) {
+                    let dailyHours = state.schedule.filter(s => s.date === dateStr).reduce((sum, i) => sum + i.unitHours, 0);
+                    
+                    for (let i = 0; i < unitsToPlace.length; i++) {
+                        const unit = unitsToPlace[i];
+                        if (dailyHours + unit.unitHours <= CONFIG.MAX_DAILY_HOURS) {
+                            state.schedule.push({
+                                ...unit,
+                                id: `AUTO_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+                                date: dateStr
+                            });
+                            dailyHours += unit.unitHours;
+                            unitsToPlace.splice(i, 1);
+                            i--; // 補償索引偏移
+                        }
+                    }
+                }
+                currentDate.setDate(currentDate.getDate() + 1);
+                
+                // 防止無限循環 (超過一年)
+                if (currentDate > new Date(state.startDate.getTime() + 365 * 24 * 60 * 60 * 1000)) break;
+            }
+            
+            renderAll();
+            showAlert("自動排班完成", "已根據規則將剩餘課程填入可用時段。");
+        }
+
+        function handleExcelImport(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                try {
+                    const workbook = XLSX.read(new Uint8Array(event.target.result), { type: 'array' });
+                    const json = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
+                    
+                    state.courses = json.map(r => ({
+                        unitName: String(r["單元名稱"]),
+                        unitType: String(r["單元類型"]),
+                        unitHours: parseFloat(r["單元時數"]) || 0,
+                        licenseName: String(r["證照名稱"]),
+                        deductible: String(r["可否折抵"]) === "是"
+                    }));
+
+                    state.licenses = [...new Set(state.courses.map(c => c.licenseName))];
+                    const select = document.getElementById('licenseSelect');
+                    select.disabled = false;
+                    select.innerHTML = '<option value="">-- 選擇證照 --</option>' + state.licenses.map(l => `<option value="${l}">${l}</option>`).join('');
+                    showAlert("匯入成功", `載入 ${state.courses.length} 筆課程。`);
+                    renderAll();
+                } catch (err) { showAlert("解析失敗", "格式錯誤。"); }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function handleDrop(date) {
+            if (!state.draggedUnit) return;
+            const dailyHours = state.schedule.filter(s => s.date === date).reduce((sum, i) => sum + i.unitHours, 0);
+            if (dailyHours + state.draggedUnit.unitHours > CONFIG.MAX_DAILY_HOURS) {
+                showAlert("超出時數", "單日不可超過 8 小時。");
+                state.draggedUnit = null;
+                return;
+            }
+            state.schedule.push({ ...state.draggedUnit, id: `D_${Date.now()}`, date: date });
+            state.draggedUnit = null;
+            renderAll();
+        }
+
+        function removeScheduledItem(id) {
+            state.schedule = state.schedule.filter(s => s.id !== id);
+            renderAll();
+        }
+
+        function resetSchedule() { if(confirm("確定重置？")) { state.schedule = []; renderAll(); } }
+
+        function downloadTemplate() {
+            const data = [
+                { "單元名稱": "基礎課程A", "單元類型": "學科", "單元時數": 2, "證照名稱": "範例證照", "可否折抵": "否" },
+                { "單元名稱": "進階課程B", "單元類型": "術科", "單元時數": 4, "證照名稱": "範例證照", "可否折抵": "是" }
+            ];
+            const ws = XLSX.utils.json_to_sheet(data);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "匯入格式");
+            XLSX.writeFile(wb, "排課匯入範本_進階版.xlsx");
+        }
+
+        function exportToExcel() {
+            const detail = state.schedule.sort((a,b)=>a.date.localeCompare(b.date)).map(s=>({
+                "日期": s.date, "單元": s.unitName, "類型": s.unitType, "時數": s.unitHours, "折抵": s.deductible?'是':'否'
+            }));
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detail), "排課明細");
+            XLSX.writeFile(wb, `課表匯出_${state.selectedLicense}.xlsx`);
+        }
+
+        function showAlert(t, m) {
+            document.getElementById('alertTitle').innerText = t;
+            document.getElementById('alertMsg').innerText = m;
+            document.getElementById('customAlert').classList.remove('hidden');
+        }
+        function closeAlert() { document.getElementById('customAlert').classList.add('hidden'); }
+    </script>
+</body>
+</html>
