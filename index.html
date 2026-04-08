@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>行政日曆課表排程系統 - 終極顧問版 (2.0 專業報表)</title>
+    <title>行政日曆課表排程系統 - 專業顧問 2.0 (精準 Excel 版)</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
@@ -107,7 +107,7 @@
                     </button>
                 </div>
                 <div class="pt-2 border-t border-slate-50 mt-2">
-                    <span class="text-[11px] font-bold text-slate-500 mb-1.5 block">起始排課日期：</span>
+                    <span class="text-[11px] font-bold text-slate-500 mb-1.5 block">起始日期：</span>
                     <input type="date" id="startDateInput" class="w-full p-3 border border-slate-200 rounded-xl text-sm font-bold focus:ring-2 focus:ring-indigo-500 bg-slate-50 transition-all" />
                 </div>
             </section>
@@ -148,7 +148,7 @@
                     </select>
                 </div>
                 <div id="unitsList" class="flex-1 overflow-y-auto pr-2 space-y-2">
-                    <p class="text-[11px] text-slate-400 italic text-center py-10 bg-slate-50 rounded-2xl border border-dashed border-slate-200">請先完成證照選取...</p>
+                    <p class="text-[11px] text-slate-400 italic text-center py-10 bg-slate-50 rounded-2xl border border-dashed border-slate-200">請完成證照選取...</p>
                 </div>
             </section>
 
@@ -184,7 +184,7 @@
 
     <script>
         /**
-         * 系統核心配置與資料結構
+         * 系統核心配置
          */
         const SLOTS = [
             "08:40-09:30", "09:40-10:30", "10:40-11:30", "11:40-12:30",
@@ -195,12 +195,10 @@
 
         const CONFIG = { MAX_DAILY_HOURS: 8, SLOT_HEIGHT: 42 };
         
-        // 預設行政休假日 (範例)
         const ADMIN_CALENDAR = [
             { date: "2026-04-04", available: false, label: "清明節" },
             { date: "2026-04-05", available: false, label: "清明節" },
-            { date: "2026-05-01", available: false, label: "勞動節" },
-            { date: "2026-06-19", available: false, label: "端午節" }
+            { date: "2026-05-01", available: false, label: "勞動節" }
         ];
 
         let state = {
@@ -234,9 +232,6 @@
             });
         }
 
-        /**
-         * 核心渲染流程
-         */
         function renderAll() {
             renderInstructorList();
             renderUnitList();
@@ -250,7 +245,6 @@
             container.innerHTML = '';
             const sy = state.startDate.getFullYear();
             const sm = state.startDate.getMonth();
-            // 預設顯示連續三個月
             for (let i = 0; i < 3; i++) {
                 container.appendChild(createMonthElement(new Date(sy, sm + i, 1)));
             }
@@ -394,7 +388,6 @@
 
             dayEl.appendChild(slotContainer);
 
-            // 拖曳事件處理 (支援手動自由落點)
             dayEl.ondragover = e => { 
                 if (state.draggedItem?.type === 'unit' || state.draggedItem?.type === 'move') {
                     e.preventDefault(); dayEl.classList.add('drop-zone-active'); 
@@ -417,7 +410,7 @@
             const container = document.getElementById('instructorsList');
             container.innerHTML = '';
             if (state.instructors.length === 0) {
-                container.innerHTML = '<p class="text-[11px] text-slate-400 italic text-center py-10 bg-slate-50 rounded-2xl border border-dashed border-slate-200">尚未載入講師資料</p>';
+                container.innerHTML = '<p class="text-[11px] text-slate-400 italic text-center py-10 bg-slate-50 rounded-2xl border border-dashed border-slate-200">等待資料匯入...</p>';
                 return;
             }
             state.instructors.forEach(name => {
@@ -484,9 +477,6 @@
             });
         }
 
-        /**
-         * 排程操作邏輯
-         */
         function handleDropOnDay(date, slotIndex) {
             const item = state.draggedItem;
             if (!item) return;
@@ -505,16 +495,19 @@
             });
 
             if (isOverlap) {
-                showAlert("時段衝突", "選定時段已有課程佈置，請手動選擇空白區塊。");
+                showAlert("時段衝突", "選定時段已有課程佈置，請選擇空白區塊。");
                 state.draggedItem = null; return;
             }
 
             if (item.type === 'unit' || item.type === 'move') {
                 const data = item.data;
-                if (item.type === 'move') state.schedule = state.schedule.filter(s => s.id !== data.id);
+                if (item.type === 'move') {
+                    // 只移除被拖曳的那個 ID
+                    state.schedule = state.schedule.filter(s => s.id !== data.id);
+                }
                 state.schedule.push({ 
                     ...data, 
-                    id: item.type === 'unit' ? `U_${Date.now()}` : data.id, 
+                    id: item.type === 'unit' ? `U_${Date.now()}_${Math.random()}` : data.id, 
                     date: date,
                     startSlot: slotIndex
                 });
@@ -523,13 +516,10 @@
             renderAll();
         }
 
-        /**
-         * 智慧自動填補 (避開已手動安排課程)
-         */
         function autoSchedule() {
-            if (!state.selectedLicense) { showAlert("提示", "請先匯入資料並選擇目標證照。"); return; }
+            if (!state.selectedLicense) { showAlert("提示", "請先選取證照。"); return; }
             const availableUnits = state.courses.filter(c => c.licenseName === state.selectedLicense && !state.schedule.some(s => s.unitName === c.unitName));
-            if (availableUnits.length === 0) { showAlert("排程完成", "所有課程單元皆已安置妥當。"); return; }
+            if (availableUnits.length === 0) { showAlert("排程完成", "所有單元已排入。"); return; }
 
             let currentDate = new Date(state.startDate);
             let unitsToPlace = [...availableUnits];
@@ -543,9 +533,6 @@
                 if (isAvailable) {
                     for (let i = 0; i < unitsToPlace.length; i++) {
                         const unit = unitsToPlace[i];
-                        let placed = false;
-
-                        // 從頭找空隙填入
                         for (let start = 0; start <= 8 - unit.unitHours; start++) {
                             const hasOverlap = state.schedule.some(s => 
                                 s.date === dateStr &&
@@ -555,24 +542,22 @@
                             if (!hasOverlap) {
                                 state.schedule.push({ 
                                     ...unit, 
-                                    id: `AUTO_${Date.now()}_${i}`, 
+                                    id: `AUTO_${Date.now()}_${i}_${Math.random()}`, 
                                     date: dateStr, 
                                     startSlot: start 
                                 });
                                 unitsToPlace.splice(i, 1);
                                 i--; 
-                                placed = true;
                                 break;
                             }
                         }
                     }
                 }
                 currentDate.setDate(currentDate.getDate() + 1);
-                // 限制最長檢查一年
                 if (currentDate > new Date(state.startDate.getTime() + 365 * 86400000)) break;
             }
             renderAll();
-            showAlert("自動排班完成", "系統已為您避開紅字日期，並在保留手動設定的前提下填滿空位。");
+            showAlert("自動排班完成", "系統已避開紅字日期並填滿空位。");
         }
 
         function handleExcelImport(e) {
@@ -598,48 +583,98 @@
                     select.innerHTML = '<option value="">-- 選擇證照 --</option>' + state.licenses.map(l => `<option value="${l}">${l}</option>`).join('');
                     showAlert("匯入成功", `課程：${state.courses.length} 筆，講師：${state.instructors.length} 位。`);
                     renderAll();
-                } catch (err) { showAlert("錯誤", "解析失敗，請確認匯入範本格式。"); }
+                } catch (err) { showAlert("錯誤", "解析失敗。"); }
             };
             reader.readAsArrayBuffer(file);
         }
 
         function downloadTemplate() {
             const units = [
-                { "單元名稱": "安全衛生概論", "單元類型": "學科", "單元時數": 2, "證照名稱": "職業安全證照", "可否折抵": "否" },
-                { "單元名稱": "機具操作練習", "單元類型": "實作", "單元時數": 4, "證照名稱": "職業安全證照", "可否折抵": "是" }
+                { "單元名稱": "架構基礎", "單元類型": "學科", "單元時數": 2, "證照名稱": "範例證照", "可否折抵": "否" },
+                { "單元名稱": "現場實作", "單元類型": "實作", "單元時數": 4, "證照名稱": "範例證照", "可否折抵": "是" }
             ];
-            const instructors = [{ "講師姓名": "黃教官" }, { "講師姓名": "林主任" }];
+            const instructors = [{ "講師姓名": "李老師" }, { "講師姓名": "陳專家" }];
             const wb = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(units), "課程單元清單");
             XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(instructors), "講師名單");
-            XLSX.writeFile(wb, "排課系統匯入範本_專業版.xlsx");
+            XLSX.writeFile(wb, "排課匯入範本.xlsx");
         }
 
+        /**
+         * 匯出邏輯核心 (採用 AOA 模式，真正新增 Row)
+         */
         function exportToExcel() {
             if (!state.selectedLicense) { showAlert("提示", "請先選取證照。"); return; }
+            
+            // 抓取所有有排課的日期
             const sortedDates = [...new Set(state.schedule.map(s => s.date))].sort();
             
-            const exportData = SLOTS.map((slot, sIdx) => {
-                const row = { "時段": slot };
+            // 1. 建立 Header
+            let headerRow = ["時段"];
+            sortedDates.forEach(date => {
+                const dateObj = new Date(date);
+                headerRow.push(`${date}\n(${DAYS_ZH[dateObj.getDay()]})`);
+            });
+
+            // 2. 建立資料陣列 (AOA)
+            let exportData = [headerRow];
+            let merges = [];
+
+            SLOTS.forEach((slot, sIdx) => {
+                // 每一個 Time Slot 產生 2 列：第一列課程，第二列講師
+                let courseRow = [slot];
+                let instructorRow = [""]; // 時段欄在講師列留空，等一下合併
+
                 sortedDates.forEach(date => {
-                    const dateObj = new Date(date);
-                    const headerStr = `${date}\n(${DAYS_ZH[dateObj.getDay()]})`;
                     const matched = state.schedule.find(s => {
                         return s.date === date && sIdx >= s.startSlot && sIdx < s.startSlot + s.unitHours;
                     });
-                    // 關鍵更新：課程名稱與講師名稱分列上下行
-                    row[headerStr] = matched ? `${matched.unitName}\n${matched.instructor || '(未派師)'}` : "";
+                    
+                    if (matched) {
+                        courseRow.push(matched.unitName);
+                        instructorRow.push(matched.instructor || "(未派師)");
+                    } else {
+                        courseRow.push("");
+                        instructorRow.push("");
+                    }
                 });
-                return row;
+
+                exportData.push(courseRow);
+                exportData.push(instructorRow);
+
+                // 計算當前在 exportData 中的 row index (0-based)
+                const currentRowIdx = exportData.length - 2; 
+
+                // 合併第一欄 (時段欄)
+                merges.push({
+                    s: { r: currentRowIdx, c: 0 },
+                    e: { r: currentRowIdx + 1, c: 0 }
+                });
             });
 
+            // 3. Debug Log
+            console.log("--- Excel AOA Export Data ---");
+            console.log(exportData);
+
+            // 4. 轉換為 Sheet
+            const ws = XLSX.utils.aoa_to_sheet(exportData);
+            
+            // 寫入合併資訊
+            ws['!merges'] = merges;
+
+            // 5. 匯出
             const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportData), "視覺化週課表");
-            XLSX.writeFile(wb, `行政排課表_${state.selectedLicense}_${new Date().toISOString().split('T')[0]}.xlsx`);
+            XLSX.utils.book_append_sheet(wb, ws, "行政排課表");
+            XLSX.writeFile(wb, `行政課表_${state.selectedLicense}_${new Date().toISOString().split('T')[0]}.xlsx`);
         }
 
-        function removeScheduledItem(id) { state.schedule = state.schedule.filter(s => s.id !== id); renderAll(); }
-        function resetSchedule() { if(confirm("確定重置目前所有排程資料？")) { state.schedule = []; renderAll(); } }
+        function removeScheduledItem(id) { 
+            // 嚴格過濾 ID，不影響其他 ID
+            state.schedule = state.schedule.filter(s => s.id !== id); 
+            renderAll(); 
+        }
+
+        function resetSchedule() { if(confirm("確定重置？")) { state.schedule = []; renderAll(); } }
         
         function showAlert(t, m) {
             document.getElementById('alertTitle').innerText = t;
